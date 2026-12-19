@@ -50,6 +50,10 @@ logger = logging.getLogger(__name__)
 # plain string (the YAML case) or as their enum member.
 SeverityOverrides = Mapping[Union[str, ErrorMode], Union[str, Severity]]
 
+# severity_overrides scoped to one CURIE prefix each, e.g. so a label mismatch
+# can be advisory for GO but a hard failure for NCBITaxon.
+PrefixSeverityOverrides = Mapping[str, SeverityOverrides]
+
 
 class BaseOntologyPlugin(ValidationPlugin):
     """Base class for ontology validation plugins.
@@ -72,6 +76,7 @@ class BaseOntologyPlugin(ValidationPlugin):
         cache_strategy: Literal["progressive", "greedy"] | CacheStrategy = CacheStrategy.PROGRESSIVE,
         offline: bool = False,
         severity_overrides: Optional[SeverityOverrides] = None,
+        severity_overrides_by_prefix: Optional[PrefixSeverityOverrides] = None,
         check_not4curation: Optional[bool] = None,
         not4curation_markers: Optional[Iterable[str]] = None,
         service_retries: Optional[int] = None,
@@ -94,6 +99,11 @@ class BaseOntologyPlugin(ValidationPlugin):
                 reported at, e.g. ``{"binding_label_mismatch": "ERROR"}``.
                 Use this to make a normally-advisory problem a hard failure --
                 ``linkml-validate`` exits non-zero only on ``ERROR``.
+            severity_overrides_by_prefix: Mapping of CURIE prefix to a
+                ``severity_overrides`` mapping that applies only to terms with
+                that prefix, e.g. ``{"NCBITaxon": {"binding_label_mismatch":
+                "ERROR"}}``. For a term with that prefix it wins over
+                ``severity_overrides``.
             check_not4curation: Whether to flag terms whose ontology marks
                 them as not for annotation via a synonym such as
                 ``Not4Curation`` or ``not_recommended_for_annotation`` (#70).
@@ -122,6 +132,9 @@ class BaseOntologyPlugin(ValidationPlugin):
             cache_strategy = self._parse_cache_strategy(cache_strategy)
 
         self.severity_overrides = self._normalize_severity_overrides(severity_overrides)
+        self.severity_overrides_by_prefix = self._normalize_prefix_severity_overrides(
+            severity_overrides_by_prefix
+        )
 
         self.config = ValidationConfig(
             oak_adapter_string=oak_adapter_string,
@@ -235,7 +248,56 @@ class BaseOntologyPlugin(ValidationPlugin):
             normalized[mode.value] = severity
         return normalized
 
-    def severity_for(self, error_mode: ErrorMode, default: Optional[Severity] = None) -> Severity:
+    @classmethod
+    def _normalize_prefix_severity_overrides(
+        cls,
+        overrides: Optional[PrefixSeverityOverrides],
+    ) -> dict[str, dict[str, Severity]]:
+        """Validate and normalize a prefix -> (ErrorMode -> Severity) mapping.
+
+        Prefixes are kept exactly as written (CURIE prefixes are
+        case-sensitive); each inner mapping is checked like
+        ``severity_overrides``.
+
+        Args:
+            overrides: Raw mapping from config, or None
+
+        Returns:
+            Mapping of prefix -> ErrorMode value -> Severity
+
+        Raises:
+            ConfigurationError: If the input or an inner value is not a mapping,
+                or an inner key or value is invalid
+
+        Examples:
+            >>> BaseOntologyPlugin._normalize_prefix_severity_overrides(
+            ...     {"NCBITaxon": {"binding_label_mismatch": "error"}}
+            ... )
+            {'NCBITaxon': {'binding_label_mismatch': <Severity.ERROR: 'ERROR'>}}
+        """
+        if not overrides:
+            return {}
+        if not isinstance(overrides, Mapping):
+            raise ConfigurationError(
+                "severity_overrides_by_prefix must be a mapping of prefix to a "
+                f"severity_overrides mapping, got {type(overrides).__name__}: {overrides!r}"
+            )
+        normalized: dict[str, dict[str, Severity]] = {}
+        for prefix, inner in overrides.items():
+            if not isinstance(inner, Mapping):
+                raise ConfigurationError(
+                    f"severity_overrides_by_prefix[{prefix!r}] must be a mapping of "
+                    f"error mode to severity, got {type(inner).__name__}: {inner!r}"
+                )
+            normalized[str(prefix)] = cls._normalize_severity_overrides(inner)
+        return normalized
+
+    def severity_for(
+        self,
+        error_mode: ErrorMode,
+        default: Optional[Severity] = None,
+        curie: Optional[str] = None,
+    ) -> Severity:
         """Resolve the severity to report a problem at.
 
         Args:
@@ -243,9 +305,13 @@ class BaseOntologyPlugin(ValidationPlugin):
             default: Severity to fall back to instead of the mode's own default.
                 Only for modes whose baseline depends on other configuration,
                 such as ``PermissibleValueMeaningPlugin.strict_mode``.
+            curie: The term the problem is about, if any. An override in
+                ``severity_overrides_by_prefix`` for its prefix wins over
+                ``severity_overrides``.
 
         Returns:
-            The configured override, else ``default``, else the mode's default
+            The prefix-scoped override, else the configured override, else
+            ``default``, else the mode's default
 
         Examples:
             >>> from linkml_term_validator.plugins import BindingValidationPlugin
@@ -257,7 +323,25 @@ class BaseOntologyPlugin(ValidationPlugin):
             <Severity.WARN: 'WARN'>
             >>> plugin.severity_for(ErrorMode.BINDING_LABEL_INVALID)
             <Severity.ERROR: 'ERROR'>
+
+            A prefix-scoped override wins for terms with that prefix only:
+
+            >>> plugin = BindingValidationPlugin(
+            ...     severity_overrides={"binding_label_mismatch": "WARN"},
+            ...     severity_overrides_by_prefix={
+            ...         "NCBITaxon": {"binding_label_mismatch": "ERROR"}
+            ...     },
+            ... )
+            >>> plugin.severity_for(ErrorMode.BINDING_LABEL_MISMATCH, curie="NCBITaxon:9606")
+            <Severity.ERROR: 'ERROR'>
+            >>> plugin.severity_for(ErrorMode.BINDING_LABEL_MISMATCH, curie="GO:0008150")
+            <Severity.WARN: 'WARN'>
         """
+        prefix = self._get_prefix(curie) if curie else None
+        if prefix is not None:
+            prefix_overrides = self.severity_overrides_by_prefix.get(prefix, {})
+            if error_mode.value in prefix_overrides:
+                return prefix_overrides[error_mode.value]
         if error_mode.value in self.severity_overrides:
             return self.severity_overrides[error_mode.value]
         return default if default is not None else error_mode.default_severity
@@ -288,6 +372,15 @@ class BaseOntologyPlugin(ValidationPlugin):
                 **self._normalize_severity_overrides(config["severity_overrides"]),
                 **self.severity_overrides,
             }
+        if "severity_overrides_by_prefix" in config:
+            # Same precedence, per (prefix, mode): an explicit constructor
+            # argument wins over the file.
+            from_file = self._normalize_prefix_severity_overrides(
+                config["severity_overrides_by_prefix"]
+            )
+            for prefix, modes in self.severity_overrides_by_prefix.items():
+                from_file[prefix] = {**from_file.get(prefix, {}), **modes}
+            self.severity_overrides_by_prefix = from_file
         # Not4Curation keys: unlike cache_strategy, an explicit constructor
         # argument (which is also how the CLI flag arrives) wins over the
         # config file. The file only fills in what was left unset, so

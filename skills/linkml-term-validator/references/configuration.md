@@ -82,7 +82,7 @@ Check the installed release and exact entry point before changing policy.
 
 | Entry point | Policy to inspect |
 | --- | --- |
-| `validate-data` | `--fail-on any` (default) fails on every result; `error` fails on ERROR; `warn` includes WARN. `--strict` raises an `error` threshold to include warnings without enabling disabled checks. |
+| `validate-data` | `--fail-on any` (default) fails on every result; `error` fails on ERROR; `warn` includes WARN. `--strict` raises an `error` threshold to include warnings without enabling disabled checks. `--report-file` writes the findings and outcome as JSON; read it instead of parsing console text. `--outage-exit-code` moves an outage off exit code 2. |
 | `validate-schema` | Uses its own `--strict` behavior for label and unresolved-term checks; it has no `--fail-on` option. Ordinary warnings can finish with exit 0. |
 | `validate` (auto-detect) | With `--schema`, validates data and follows the `validate-data` policy, including `--fail-on` and `--lenient`, but always enables bindings, dynamic enums, and labels and passes no target class (LinkML infers one). It is not interchangeable with a project's `validate-data --labels --target-class X` recipe when reproducing a gate failure. Without it, validates a schema and follows the `validate-schema` policy; `--fail-on` has no effect there. |
 | `validate-text-file` | `--strict` makes unresolved CURIEs errors even for unconfigured prefixes; it is not the data command's severity threshold. |

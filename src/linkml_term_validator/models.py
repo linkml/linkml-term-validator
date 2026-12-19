@@ -2,9 +2,10 @@
 
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from linkml.validator.report import Severity  # type: ignore[import-untyped]
+from linkml.validator.report import ValidationResult as LinkMLValidationResult  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field
 
 
@@ -112,6 +113,40 @@ class ErrorMode(str, Enum):
     permissible value's title/description against the ontology label, where
     cosmetic wording differences are common. ``strict_mode`` promotes it.
     """
+
+
+class TermValidationResult(LinkMLValidationResult):
+    """A LinkML ``ValidationResult`` that also carries the term it is about.
+
+    The data plugins emit these instead of plain ``ValidationResult`` objects,
+    so a caller can read the identifier, where it was found, and both labels as
+    data instead of parsing the human-readable ``message``. It is a subclass,
+    so anything that consumes LinkML validation results keeps working.
+
+    Examples:
+        >>> from linkml.validator.report import Severity
+        >>> result = TermValidationResult(
+        ...     type="binding_label_mismatch",
+        ...     severity=Severity.WARN,
+        ...     message="Label mismatch",
+        ...     curie="GO:0008150",
+        ...     path="annotations[0].term",
+        ...     expected_label="biological_process",
+        ...     found_label="bio process",
+        ... )
+        >>> result.curie, result.expected_label, result.found_label
+        ('GO:0008150', 'biological_process', 'bio process')
+    """
+
+    curie: Optional[str] = Field(None, description="The term identifier the result is about")
+    slot: Optional[str] = Field(None, description="The schema slot the value was found in")
+    path: Optional[str] = Field(None, description="Path to the value within the instance")
+    expected_label: Optional[str] = Field(
+        None, description="The label the ontology gives the term"
+    )
+    found_label: Optional[Union[str, list[str]]] = Field(
+        None, description="The label (or labels) the data gives the term"
+    )
 
 
 class ValidationIssue(BaseModel):

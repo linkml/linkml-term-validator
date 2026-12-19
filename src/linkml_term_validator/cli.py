@@ -28,6 +28,7 @@ from linkml_term_validator.plugins import (
     BindingValidationPlugin,
     DynamicEnumPlugin,
 )
+from linkml_term_validator.report import Finding, RunReport, RunStatus
 from linkml_term_validator.utils import (
     ConfigurationError,
     OntologyAdapterUnavailableError,
@@ -52,6 +53,10 @@ EXIT_SERVICE_UNAVAILABLE = 2
 # before validation can run, so retrying won't help. Distinct from 1 (the data
 # failed validation) and 2 (a transient outage worth retrying).
 EXIT_SETUP_ERROR = 3
+
+# Exit codes --outage-exit-code may not take: they already mean "passed",
+# "failed validation" and "setup error".
+_RESERVED_EXIT_CODES = {0, 1, EXIT_SETUP_ERROR}
 
 
 class FailOn(str, Enum):
@@ -137,7 +142,29 @@ def _counts_as_failure(results: list, fail_on: FailOn) -> bool:
     return any(result.severity in failing for result in results)
 
 
-def _fail_service_unavailable(exc: OntologyServiceUnavailableError) -> typer.Exit:
+class _ReportSink:
+    """Collects findings for ``--report-file`` and writes them when the run ends.
+
+    With no path it only collects, so commands can use it unconditionally.
+    """
+
+    def __init__(self, path: Optional[Path] = None):
+        self.path = path
+        self.findings: list[Finding] = []
+
+    def close(self, status: RunStatus, exit_code: int, message: Optional[str] = None) -> None:
+        """Write the report, if a path was given."""
+        if self.path is not None:
+            RunReport(
+                status=status, exit_code=exit_code, message=message, findings=self.findings
+            ).write(self.path)
+
+
+def _fail_service_unavailable(
+    exc: OntologyServiceUnavailableError,
+    exit_code: int = EXIT_SERVICE_UNAVAILABLE,
+    sink: Optional[_ReportSink] = None,
+) -> typer.Exit:
     """Report an ontology-service outage and return an Exit with a distinct code.
 
     A network outage means terms could not be checked at all, which is different
@@ -156,10 +183,14 @@ def _fail_service_unavailable(exc: OntologyServiceUnavailableError) -> typer.Exi
         "longer stall, or use --offline to validate against the local cache only.",
         err=True,
     )
-    return typer.Exit(code=EXIT_SERVICE_UNAVAILABLE)
+    if sink is not None:
+        sink.close(RunStatus.SERVICE_UNAVAILABLE, exit_code, redact_secrets(str(exc)))
+    return typer.Exit(code=exit_code)
 
 
-def _fail_adapter_unavailable(exc: OntologyAdapterUnavailableError) -> typer.Exit:
+def _fail_adapter_unavailable(
+    exc: OntologyAdapterUnavailableError, sink: Optional[_ReportSink] = None
+) -> typer.Exit:
     """Report an adapter that cannot be built or loaded, with a distinct exit code.
 
     Every term under the prefix is unverifiable until the user fixes the cache
@@ -172,34 +203,43 @@ def _fail_adapter_unavailable(exc: OntologyAdapterUnavailableError) -> typer.Exi
         "   Terms could not be checked; this is not a data error.",
         err=True,
     )
+    if sink is not None:
+        sink.close(RunStatus.SETUP_ERROR, EXIT_SETUP_ERROR, redact_secrets(str(exc)))
     return typer.Exit(code=EXIT_SETUP_ERROR)
 
 
-def _fail_setup_error(message: str) -> typer.Exit:
+def _fail_setup_error(message: str, sink: Optional[_ReportSink] = None) -> typer.Exit:
     """Report invalid configuration or input, with the setup-error exit code.
 
     The data was never judged, so this must not look like a validation failure.
     """
     typer.echo(f"⛔ {message}", err=True)
+    if sink is not None:
+        sink.close(RunStatus.SETUP_ERROR, EXIT_SETUP_ERROR, message)
     return typer.Exit(code=EXIT_SETUP_ERROR)
 
 
 @contextmanager
-def _exit_on_unusable_setup() -> Iterator[None]:
+def _exit_on_unusable_setup(
+    outage_exit_code: int = EXIT_SERVICE_UNAVAILABLE,
+    sink: Optional[_ReportSink] = None,
+) -> Iterator[None]:
     """Turn the errors that stop validation from running into their exit codes.
 
-    The one place that maps them, so every command agrees: an outage is 2;
-    an unusable adapter or invalid configuration is 3. Wrap both building the
-    validator or plugins (where configuration is read) and running them.
+    The one place that maps them, so every command agrees: an outage is 2
+    (or ``outage_exit_code``); an unusable adapter or invalid configuration is
+    3. Wrap both building the validator or plugins (where configuration is
+    read) and running them. With a ``sink``, the outcome is also written to
+    the report file.
     """
     try:
         yield
     except OntologyServiceUnavailableError as exc:
-        raise _fail_service_unavailable(exc) from exc
+        raise _fail_service_unavailable(exc, outage_exit_code, sink) from exc
     except OntologyAdapterUnavailableError as exc:
-        raise _fail_adapter_unavailable(exc) from exc
+        raise _fail_adapter_unavailable(exc, sink) from exc
     except ConfigurationError as exc:
-        raise _fail_setup_error(f"Invalid configuration: {exc}") from exc
+        raise _fail_setup_error(f"Invalid configuration: {exc}", sink) from exc
 
 
 # How many unchecked CURIEs to list by name before collapsing to a count.
@@ -553,6 +593,30 @@ def validate_data(
     ] = None,
     service_retries: RetriesOption = None,
     service_retry_backoff: RetryWaitOption = None,
+    report_file: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--report-file",
+            help=(
+                "Also write every finding (severity, check, CURIE, path, expected "
+                "and found label, file) and the run's outcome as JSON to this file. "
+                "Console output is unchanged"
+            ),
+        ),
+    ] = None,
+    outage_exit_code: Annotated[
+        int,
+        typer.Option(
+            "--outage-exit-code",
+            min=2,
+            max=255,
+            help=(
+                "Exit code for an ontology-service outage. Default 2, which is also "
+                "Click's usage-error code; pick another (e.g. 4) to tell them apart. "
+                "0, 1 and 3 are reserved"
+            ),
+        ),
+    ] = EXIT_SERVICE_UNAVAILABLE,
 ):
     """Validate data against dynamic enums and binding constraints.
 
@@ -574,6 +638,11 @@ def validate_data(
     re-enable anything --lenient switched off: the two flags are independent,
     and --strict --lenient means the same as --fail-on warn --lenient.
 
+    --report-file gives a caller the findings as data instead of console text,
+    including the outcome when validation could not run (an outage or a setup
+    error). A usage error is reported by Click before the command starts, so it
+    writes no report.
+
     Examples:
         linkml-term-validator validate-data data.yaml --schema schema.yaml
         linkml-term-validator validate-data data.yaml -s schema.yaml -t Person
@@ -582,11 +651,24 @@ def validate_data(
         linkml-term-validator validate-data data.yaml -s schema.yaml --fail-on error
         linkml-term-validator validate-data data.yaml -s schema.yaml --strict
         linkml-term-validator validate-data data.yaml -s schema.yaml --no-check-not4curation
+        linkml-term-validator validate-data data.yaml -s schema.yaml --fail-on error \
+          --report-file report.json --outage-exit-code 4
     """
+    if report_file is not None and not report_file.parent.is_dir():
+        raise _fail_setup_error(f"--report-file directory not found: {report_file.parent}")
+    sink = _ReportSink(report_file)
+
+    if outage_exit_code in _RESERVED_EXIT_CODES:
+        raise _fail_setup_error(
+            f"--outage-exit-code {outage_exit_code} is reserved: 0 means passed, "
+            "1 failed validation, 3 a setup error",
+            sink,
+        )
+
     # Verify all data files exist
     for data_path in data_paths:
         if not data_path.exists():
-            raise _fail_setup_error(f"File not found: {data_path}")
+            raise _fail_setup_error(f"File not found: {data_path}", sink)
 
     # Parse cache strategy
     try:
@@ -594,7 +676,7 @@ def validate_data(
     except ValueError:
         valid = ", ".join(s.value for s in CacheStrategy)
         raise _fail_setup_error(
-            f"--cache-strategy must be one of: {valid}, got: {cache_strategy!r}"
+            f"--cache-strategy must be one of: {valid}, got: {cache_strategy!r}", sink
         ) from None
 
     # --strict can only tighten the threshold, never loosen it. The requested
@@ -606,7 +688,7 @@ def validate_data(
     plugins = []
 
     # Building a plugin reads oak_config.yaml, so a bad config surfaces here.
-    with _exit_on_unusable_setup():
+    with _exit_on_unusable_setup(outage_exit_code, sink):
         if validate_dynamic_enums:
             plugins.append(
                 DynamicEnumPlugin(
@@ -644,7 +726,7 @@ def validate_data(
             )
 
     if not plugins:
-        raise _fail_setup_error("No validation enabled. Use --bindings or --dynamic-enums")
+        raise _fail_setup_error("No validation enabled. Use --bindings or --dynamic-enums", sink)
 
     # Create validator with plugins
     validator = Validator(
@@ -659,8 +741,9 @@ def validate_data(
 
     for data_path in data_paths:
         loader = default_loader_for_file(data_path)
-        with _exit_on_unusable_setup():
+        with _exit_on_unusable_setup(outage_exit_code, sink):
             report = validator.validate_source(loader, target_class=target_class)
+        sink.findings.extend(Finding.from_result(result, data_path) for result in report.results)
 
         if len(report.results) == 0:
             if len(data_paths) > 1:
@@ -724,7 +807,9 @@ def validate_data(
     _echo_not4curation_unchecked(unchecked, offline)
 
     if failed_files:
+        sink.close(RunStatus.FAILED, 1)
         raise typer.Exit(code=1)
+    sink.close(RunStatus.PASSED, 0)
 
 
 @app.command(name="validate")

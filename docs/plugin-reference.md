@@ -14,6 +14,7 @@ The ontology-backed plugins share these constructor options:
 | `oak_config_path` | `None` | Path to `oak_config.yaml` |
 | `offline` | `False` | Read only from cache; never build OAK adapters |
 | `severity_overrides` | `None` | Map an error mode to the severity it is reported at |
+| `severity_overrides_by_prefix` | `None` | The same, for the terms of one CURIE prefix only (see [Per-prefix overrides](#per-prefix-overrides)) |
 | `check_not4curation` | `True` | Flag terms their ontology marks as not for annotation (see [Not4Curation check](#not4curation-check)) |
 | `not4curation_markers` | `None` | Custom marker substrings; `None` uses the built-in list |
 
@@ -79,6 +80,36 @@ Constructor arguments win over the config file. For
 `permissible_value_label_mismatch`, an explicit override wins over `strict_mode`;
 for `binding_validation`, an explicit override wins over the binding's
 `obligation_level`.
+
+#### Per-prefix overrides
+
+`severity_overrides_by_prefix` scopes overrides to the terms of one CURIE
+prefix. For example, ontology labels drift between releases for GO, so a GO
+label mismatch is often only advisory, while an NCBITaxon label mismatch is
+almost always a data error (such as a UniProt species code written as the
+label):
+
+```yaml
+severity_overrides:
+  binding_label_mismatch: WARN
+severity_overrides_by_prefix:
+  NCBITaxon:
+    binding_label_mismatch: ERROR
+```
+
+For a term with that prefix, the prefix-scoped override wins over
+`severity_overrides`; other terms are unaffected. Each inner mapping takes the
+same keys and values as `severity_overrides`, and the prefix is matched exactly
+(it is case-sensitive). As a constructor argument:
+
+```python
+plugin = BindingValidationPlugin(
+    severity_overrides={"binding_label_mismatch": "WARN"},
+    severity_overrides_by_prefix={"NCBITaxon": {"binding_label_mismatch": "ERROR"}},
+)
+```
+
+Per prefix and mode, a constructor argument wins over the config file.
 
 ### Not4Curation check
 
