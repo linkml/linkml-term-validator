@@ -801,6 +801,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="validate-data">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#report-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Report file
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1209,6 +1226,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="validate-data">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#report-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Report file
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1504,6 +1538,16 @@ linkml-term-validator validate-schema schema.yaml --offline --cache-dir cache
 <td><code>--check-not4curation</code></td>
 <td>Flag terms their ontology marks as not for annotation (<code>Not4Curation</code>, <code>not_recommended_for_annotation</code>). Reported at <code>ERROR</code> unless <code>severity_overrides</code> demotes it. Terms whose synonyms could not be read are listed in a non-gating note</td>
 </tr>
+<tr>
+<td><code>--report-file</code></td>
+<td>none</td>
+<td>Also write every finding and the run's outcome as JSON to this file (see <a href="#report-file">Report file</a>). Console output is unchanged</td>
+</tr>
+<tr>
+<td><code>--outage-exit-code</code></td>
+<td><code>2</code></td>
+<td>Exit code for an ontology-service outage. <code>2</code> is also Click's usage-error code; choose another (e.g. <code>4</code>) to tell them apart. <code>0</code>, <code>1</code> and <code>3</code> are reserved</td>
+</tr>
 </tbody>
 </table>
 <p>Examples:</p>
@@ -1515,6 +1559,108 @@ linkml-term-validator validate-data data.yaml -s schema.yaml --no-dynamic-enums
 linkml-term-validator validate-data data.yaml -s schema.yaml --no-labels
 linkml-term-validator validate-data data.yaml -s schema.yaml --saturate-enum-caches
 linkml-term-validator validate-data data.yaml -s schema.yaml --strict
+# CI gate: only errors fail, findings as data, outages distinguishable
+linkml-term-validator validate-data data.yaml -s schema.yaml --fail-on error \
+  --report-file report.json --outage-exit-code 4
+</code></pre>
+<h3 id="report-file">Report file</h3>
+<p>The console output is meant for people. A script that has to act on the
+findings should not parse it: <code>--report-file report.json</code> writes the same
+findings, and how the run ended, as JSON.</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;failed&quot;,
+  &quot;exit_code&quot;: 1,
+  &quot;message&quot;: null,
+  &quot;findings&quot;: [
+    {
+      &quot;severity&quot;: &quot;ERROR&quot;,
+      &quot;check&quot;: &quot;binding_label_mismatch&quot;,
+      &quot;message&quot;: &quot;Label mismatch for 'NCBITaxon:3055': expected 'Chlamydomonas reinhardtii', got 'CHLRE'&quot;,
+      &quot;file&quot;: &quot;genes/CHLRE/CHLRE_ABC1.yaml&quot;,
+      &quot;instance_index&quot;: 0,
+      &quot;path&quot;: &quot;taxon&quot;,
+      &quot;slot&quot;: &quot;taxon&quot;,
+      &quot;curie&quot;: &quot;NCBITaxon:3055&quot;,
+      &quot;expected_label&quot;: &quot;Chlamydomonas reinhardtii&quot;,
+      &quot;found_label&quot;: &quot;CHLRE&quot;,
+      &quot;context&quot;: [&quot;path: taxon&quot;, &quot;slot: taxon&quot;, &quot;label_field: label&quot;, &quot;curie: NCBITaxon:3055&quot;]
+    }
+  ],
+  &quot;counts&quot;: {&quot;ERROR&quot;: 1}
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>status</code></td>
+<td><code>passed</code> (nothing reached the <code>--fail-on</code> threshold; there may still be findings below it), <code>failed</code>, <code>service_unavailable</code> or <code>setup_error</code></td>
+</tr>
+<tr>
+<td><code>exit_code</code></td>
+<td>The code the process exits with</td>
+</tr>
+<tr>
+<td><code>message</code></td>
+<td>Why validation could not run, for <code>service_unavailable</code> and <code>setup_error</code>; otherwise <code>null</code></td>
+</tr>
+<tr>
+<td><code>findings[].severity</code></td>
+<td><code>ERROR</code>, <code>WARN</code>, <code>INFO</code> (after any <a href="../plugin-reference/#severity-overrides">severity overrides</a>)</td>
+</tr>
+<tr>
+<td><code>findings[].check</code></td>
+<td>The error mode, e.g. <code>binding_label_mismatch</code>, <code>term_not_found</code>, <code>dynamic_enum_validation</code></td>
+</tr>
+<tr>
+<td><code>findings[].curie</code>, <code>path</code>, <code>slot</code></td>
+<td>The term and where it was found, when the check knows them</td>
+</tr>
+<tr>
+<td><code>findings[].expected_label</code>, <code>found_label</code></td>
+<td>The ontology's label and the data's label, for <code>binding_label_mismatch</code> (<code>found_label</code> is a list when the data gives several)</td>
+</tr>
+<tr>
+<td><code>findings[].file</code>, <code>instance_index</code></td>
+<td>The data file and the instance within it</td>
+</tr>
+<tr>
+<td><code>counts</code></td>
+<td>Number of findings at each severity</td>
+</tr>
+<tr>
+<td><code>not4curation_unchecked</code></td>
+<td>Terms that could not be vetted for a <a href="../plugin-reference/#not4curation-check">Not4Curation</a> marker because their synonyms could not be read (e.g. offline). Not findings, but not checked either</td>
+</tr>
+</tbody>
+</table>
+<p>Dynamic-enum findings (<code>dynamic_enum_validation</code>, <code>dynamic_enum_not4curation</code>)
+are about a slot of the instance itself, so they have <code>slot</code> but no <code>path</code>.</p>
+<p>The report is written for every run that gets as far as the command itself,
+including an ontology-service outage and a setup error. A report left at the
+same path by an earlier run is deleted as soon as the command starts, and the
+new one is moved into place only when complete, so a missing report means the
+run did not finish: it crashed or was killed. A usage error (an unknown option,
+a missing argument) is rejected by Click before the command starts, so it
+neither writes a report nor deletes an old one; remove the file before the run,
+as below, if you read it afterwards.</p>
+<p>Together with <code>--fail-on error</code> (only <code>ERROR</code> exits non-zero) and
+<code>--outage-exit-code</code>, a CI gate can rely on exit codes alone, and on the report
+for detail:</p>
+<pre><code class="language-bash">rm -f report.json
+linkml-term-validator validate-data data/*.yaml -s schema.yaml -c oak_config.yaml \
+  --fail-on error --report-file report.json --outage-exit-code 4
+case $? in
+  0) echo &quot;passed (warnings, if any, are in report.json)&quot; ;;
+  1) echo &quot;errors&quot;; exit 1 ;;
+  4) echo &quot;ontology service unavailable: skipped&quot; ;;
+  *) echo &quot;usage or setup error, or a crash&quot;; exit 1 ;;
+esac
 </code></pre>
 <p>Offline dynamic enum validation requires a complete enum cache. Populate it online first:</p>
 <pre><code class="language-bash">linkml-term-validator validate-data data.yaml -s schema.yaml \
@@ -1699,7 +1845,7 @@ linkml-term-validator validate-text-file document.md \
 </tr>
 <tr>
 <td><code>2</code></td>
-<td>Unable to validate: the ontology service was unreachable (network outage, or a transient HTTP status — 5xx, 408 timeout, or 429 rate-limit), so terms could not be checked. This is distinct from invalid data — retry when the service is reachable, or use <code>--offline</code> to validate against the local cache only. The lookup is retried first (<code>--retries</code>, default 2, with an exponential <code>--retry-wait</code>), so this code means the service stayed unavailable across every attempt, not that one request stalled. Once the attempts are spent validation <em>fails fast</em>: the run aborts on that outage rather than reporting every subsequent term as missing. Across a multi-file <code>validate-data</code> run this means one prefix's transient outage stops the whole run, including files that were fully resolvable from the local cache.</td>
+<td>Click usage error (an unknown option, a missing argument), or unable to validate: the ontology service was unreachable (network outage, or a transient HTTP status — 5xx, 408 timeout, or 429 rate-limit), so terms could not be checked. This is distinct from invalid data — retry when the service is reachable, or use <code>--offline</code> to validate against the local cache only. The lookup is retried first (<code>--retries</code>, default 2, with an exponential <code>--retry-wait</code>), so this code means the service stayed unavailable across every attempt, not that one request stalled. Once the attempts are spent validation <em>fails fast</em>: the run aborts on that outage rather than reporting every subsequent term as missing. Across a multi-file <code>validate-data</code> run this means one prefix's transient outage stops the whole run, including files that were fully resolvable from the local cache.</td>
 </tr>
 <tr>
 <td><code>3</code></td>
@@ -1707,6 +1853,10 @@ linkml-term-validator validate-text-file document.md \
 </tr>
 </tbody>
 </table>
+<p>On <code>validate-data</code>, <code>--outage-exit-code N</code> makes an outage exit with <code>N</code>
+instead of <code>2</code>, so it cannot be confused with a usage error, and
+<code>--report-file</code> records the outcome as <code>status</code> (<code>passed</code>, <code>failed</code>,
+<code>service_unavailable</code>, <code>setup_error</code>) whatever the exit code.</p>
 <h2 id="see-also">See Also</h2>
 <ul>
 <li><a href="../configuration/">Configuration</a></li>

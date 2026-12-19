@@ -1910,7 +1910,7 @@ is the single place a project pins its cache behavior. <code>check_not4curation<
 and <code>not4curation_markers</code> do the reverse: an explicit constructor argument or
 CLI flag wins, and the file fills in only what was left unset, so a flag typed
 on the command line is never silently ignored. <code>severity_overrides</code>,
-<code>service_retries</code> and <code>service_retry_backoff</code> follow the same rule as the
+<code>severity_overrides_by_prefix</code>, <code>service_retries</code> and <code>service_retry_backoff</code> follow the same rule as the
 Not4Curation keys.</p>
 <p><code>service_retries</code> and <code>service_retry_backoff</code> decide how long a lookup waits
 out a service that reports itself unavailable — a connect or read timeout, a
@@ -1924,7 +1924,8 @@ cannot stall a run for minutes, and a <code>Retry-After</code> header on a rate-
 response (HTTP 429) overrides the backoff when the service asks for longer.</p>
 <p>The file is checked before anything is validated. A <code>--config</code> path that does
 not exist, a file that is not valid YAML, or an invalid value for any of these
-keys (an unknown <code>cache_strategy</code> or <code>severity_overrides</code> key, a negative
+keys (an unknown <code>cache_strategy</code>, <code>severity_overrides</code> or
+<code>severity_overrides_by_prefix</code> key, a negative
 <code>service_retries</code>) stops the run with exit code 3 and a message naming the
 problem. Python callers get a <code>ConfigurationError</code>, a <code>ValueError</code> subclass.</p>
 <h3 id="using-the-config-file">Using the Config File</h3>

@@ -819,6 +819,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Severity Overrides">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-prefix-overrides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-prefix overrides
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -1233,6 +1250,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Severity Overrides">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-prefix-overrides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-prefix overrides
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -1398,6 +1432,11 @@
 <td>Map an error mode to the severity it is reported at</td>
 </tr>
 <tr>
+<td><code>severity_overrides_by_prefix</code></td>
+<td><code>None</code></td>
+<td>The same, for the terms of one CURIE prefix only (see <a href="#per-prefix-overrides">Per-prefix overrides</a>)</td>
+</tr>
+<tr>
 <td><code>check_not4curation</code></td>
 <td><code>True</code></td>
 <td>Flag terms their ontology marks as not for annotation (see <a href="#not4curation-check">Not4Curation check</a>)</td>
@@ -1532,6 +1571,28 @@ severity_overrides:
 <code>permissible_value_label_mismatch</code>, an explicit override wins over <code>strict_mode</code>;
 for <code>binding_validation</code>, an explicit override wins over the binding's
 <code>obligation_level</code>.</p>
+<h4 id="per-prefix-overrides">Per-prefix overrides</h4>
+<p><code>severity_overrides_by_prefix</code> scopes overrides to the terms of one CURIE
+prefix. For example, ontology labels drift between releases for GO, so a GO
+label mismatch is often only advisory, while an NCBITaxon label mismatch is
+almost always a data error (such as a UniProt species code written as the
+label):</p>
+<pre><code class="language-yaml">severity_overrides:
+  binding_label_mismatch: WARN
+severity_overrides_by_prefix:
+  NCBITaxon:
+    binding_label_mismatch: ERROR
+</code></pre>
+<p>For a term with that prefix, the prefix-scoped override wins over
+<code>severity_overrides</code>; other terms are unaffected. Each inner mapping takes the
+same keys and values as <code>severity_overrides</code>, and the prefix is matched exactly
+(it is case-sensitive). As a constructor argument:</p>
+<pre><code class="language-python">plugin = BindingValidationPlugin(
+    severity_overrides={&quot;binding_label_mismatch&quot;: &quot;WARN&quot;},
+    severity_overrides_by_prefix={&quot;NCBITaxon&quot;: {&quot;binding_label_mismatch&quot;: &quot;ERROR&quot;}},
+)
+</code></pre>
+<p>Per prefix and mode, a constructor argument wins over the config file.</p>
 <h3 id="not4curation-check">Not4Curation check</h3>
 <p>Some ontologies keep terms for hierarchy completeness that they explicitly do
 <strong>not</strong> want used for annotation, and mark them with a synonym rather than an

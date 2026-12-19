@@ -1895,6 +1895,12 @@ make <code>validate-data</code> use the same rule — which is what lets a
 <code>severity_overrides</code> demotion take effect there too — pass <code>--fail-on error</code>.
 All results are printed under every threshold; <code>--fail-on</code> changes only the
 exit code.</p>
+<p>To act on findings in a script, read them as data rather than parsing the
+console: <code>validate-data --report-file report.json</code> writes each finding's
+severity, check, CURIE, labels and location as JSON (see
+<a href="../cli-reference/#report-file">Report file</a>). A severity can also be set for
+one ontology only with
+<a href="../plugin-reference/#per-prefix-overrides"><code>severity_overrides_by_prefix</code></a>.</p>
 <h3 id="strict-mode">Strict Mode</h3>
 <p>Use <code>--strict</code> to treat all warnings as errors:</p>
 <pre><code class="language-bash">linkml-term-validator validate-schema --strict schema.yaml
