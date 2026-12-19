@@ -10,6 +10,7 @@ hard failure for another).
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -550,7 +551,10 @@ def test_severity_overrides_by_prefix_for_term_not_found(
     assert severities["term_not_found"] == expected_severity
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only directory")
+@pytest.mark.skipif(
+    getattr(os, "geteuid", lambda: -1)() == 0 or sys.platform == "win32",
+    reason="root ignores directory permissions; Windows has no POSIX mode bits",
+)
 def test_report_file_directory_must_be_writable(runner, tmp_path):
     """A read-only report directory is a setup error before anything is validated."""
     locked = tmp_path / "locked"
@@ -567,3 +571,5 @@ def test_report_file_directory_must_be_writable(runner, tmp_path):
 
     assert result.exit_code == 3, result.output
     assert "not writable" in result.output
+    # Rejected before the old report is touched.
+    assert read_report(locked / "report.json") == {"status": "passed"}
