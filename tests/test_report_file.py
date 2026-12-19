@@ -9,6 +9,7 @@ hard failure for another).
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -547,3 +548,22 @@ def test_severity_overrides_by_prefix_for_term_not_found(
 
     severities = {f["check"]: f["severity"] for f in read_report(report_path)["findings"]}
     assert severities["term_not_found"] == expected_severity
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only directory")
+def test_report_file_directory_must_be_writable(runner, tmp_path):
+    """A read-only report directory is a setup error before anything is validated."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "report.json").write_text('{"status": "passed"}')
+    locked.chmod(0o555)
+    try:
+        result = run_validate_data(
+            runner, tmp_path, [MISMATCH_DATA], write_config(tmp_path),
+            "--report-file", str(locked / "report.json"),
+        )
+    finally:
+        locked.chmod(0o755)
+
+    assert result.exit_code == 3, result.output
+    assert "not writable" in result.output

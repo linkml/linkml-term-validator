@@ -8,6 +8,7 @@ This CLI supports three validation modes:
 For integration with LinkML's validator framework, see documentation.
 """
 
+import os
 import re
 import sys
 import traceback
@@ -664,6 +665,12 @@ def validate_data(
             raise _fail_setup_error(f"--report-file directory not found: {report_file.parent}")
         if report_file.is_dir():
             raise _fail_setup_error(f"--report-file is a directory: {report_file}")
+        # The report is replaced, not edited, so only the directory must be
+        # writable. Checked now, so a run is never judged and then lost.
+        if not os.access(report_file.parent, os.W_OK):
+            raise _fail_setup_error(
+                f"--report-file directory is not writable: {report_file.parent}"
+            )
         # A report left by an earlier run must not pass for this run's outcome
         # if this one never gets to write (a crash, a kill).
         report_file.unlink(missing_ok=True)
