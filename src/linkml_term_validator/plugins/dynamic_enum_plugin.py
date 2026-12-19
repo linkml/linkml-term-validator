@@ -18,8 +18,12 @@ from typing import Any, Literal, Optional
 from linkml.validator.report import ValidationResult  # type: ignore[import-untyped]
 from linkml.validator.validation_context import ValidationContext  # type: ignore[import-untyped]
 
-from linkml_term_validator.models import CacheStrategy, ErrorMode
-from linkml_term_validator.plugins.base import BaseOntologyPlugin, SeverityOverrides
+from linkml_term_validator.models import CacheStrategy, ErrorMode, TermValidationResult
+from linkml_term_validator.plugins.base import (
+    BaseOntologyPlugin,
+    PrefixSeverityOverrides,
+    SeverityOverrides,
+)
 from linkml_term_validator.utils import not4curation_message, obsolete_term_message
 
 
@@ -58,6 +62,7 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
         cache_strategy: Literal["progressive", "greedy"] | CacheStrategy = CacheStrategy.PROGRESSIVE,
         offline: bool = False,
         severity_overrides: Optional[SeverityOverrides] = None,
+        severity_overrides_by_prefix: Optional[PrefixSeverityOverrides] = None,
         check_not4curation: Optional[bool] = None,
         not4curation_markers: Optional[Iterable[str]] = None,
         service_retries: Optional[int] = None,
@@ -77,6 +82,10 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
                 and resolve everything exclusively from the file cache
             severity_overrides: Mapping of ErrorMode to severity, e.g.
                 ``{"dynamic_enum_validation": "WARN"}``
+            severity_overrides_by_prefix: Mapping of CURIE prefix to a
+                ``severity_overrides`` mapping that applies only to terms with
+                that prefix, e.g.
+                ``{"NCBITaxon": {"dynamic_enum_validation": "WARN"}}``
             check_not4curation: Flag an enum member whose ontology marks it as
                 not for annotation (#70). Explicit value wins over
                 ``oak_config.yaml``; None takes the config file's, else True
@@ -92,6 +101,7 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
         super().__init__(
             oak_adapter_string=oak_adapter_string,
             severity_overrides=severity_overrides,
+            severity_overrides_by_prefix=severity_overrides_by_prefix,
             cache_labels=cache_labels,
             cache_enum_expansions=cache_enum_expansions,
             saturate_enum_caches=saturate_enum_caches,
@@ -218,12 +228,14 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
             val_str = str(val)
 
             if val_str not in allowed_values:
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="dynamic_enum_validation",
-                    severity=self.severity_for(ErrorMode.DYNAMIC_ENUM_VALIDATION),
+                    severity=self.severity_for(ErrorMode.DYNAMIC_ENUM_VALIDATION, curie=val_str),
                     message=f"Value '{val_str}' not in dynamic enum '{enum_name}' (expanded from ontology)",
                     instance=instance,
                     instantiates=target_class,
+                    curie=val_str,
+                    slot=slot_name,
                     context=[
                         f"slot: {slot_name}",
                         f"enum: {enum_name}",
@@ -293,12 +305,14 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
                         f"'{enum_def.name}' (expanded from ontology)"
                     )
                     validation_note = "validation: progressive (lazy)"
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="dynamic_enum_validation",
-                    severity=self.severity_for(ErrorMode.DYNAMIC_ENUM_VALIDATION),
+                    severity=self.severity_for(ErrorMode.DYNAMIC_ENUM_VALIDATION, curie=val_str),
                     message=message,
                     instance=instance,
                     instantiates=target_class,
+                    curie=val_str,
+                    slot=slot_name,
                     context=[
                         f"slot: {slot_name}",
                         f"enum: {enum_def.name}",
@@ -344,15 +358,17 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
         markers = self.not4curation_markers_for(value)
         if not markers:
             return
-        yield ValidationResult(
+        yield TermValidationResult(
             type="dynamic_enum_not4curation",
-            severity=self.severity_for(ErrorMode.DYNAMIC_ENUM_NOT4CURATION),
+            severity=self.severity_for(ErrorMode.DYNAMIC_ENUM_NOT4CURATION, curie=value),
             message=(
                 f"{not4curation_message(value, markers)}; "
                 f"accepted into dynamic enum '{enum_name}' but should not be used"
             ),
             instance=instance,
             instantiates=target_class,
+            curie=value,
+            slot=slot_name,
             context=[
                 f"slot: {slot_name}",
                 f"enum: {enum_name}",

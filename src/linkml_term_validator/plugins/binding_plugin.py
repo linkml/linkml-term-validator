@@ -44,8 +44,12 @@ from typing import Any, Literal, NamedTuple, Optional
 from linkml.validator.report import Severity, ValidationResult  # type: ignore[import-untyped]
 from linkml.validator.validation_context import ValidationContext  # type: ignore[import-untyped]
 
-from linkml_term_validator.models import CacheStrategy, ErrorMode
-from linkml_term_validator.plugins.base import BaseOntologyPlugin, SeverityOverrides
+from linkml_term_validator.models import CacheStrategy, ErrorMode, TermValidationResult
+from linkml_term_validator.plugins.base import (
+    BaseOntologyPlugin,
+    PrefixSeverityOverrides,
+    SeverityOverrides,
+)
 from linkml_term_validator.utils import not4curation_message
 
 VALID_OBLIGATION_LEVELS = frozenset(
@@ -132,6 +136,7 @@ class BindingValidationPlugin(BaseOntologyPlugin):
         | CacheStrategy = CacheStrategy.PROGRESSIVE,
         offline: bool = False,
         severity_overrides: Optional[SeverityOverrides] = None,
+        severity_overrides_by_prefix: Optional[PrefixSeverityOverrides] = None,
         check_not4curation: Optional[bool] = None,
         not4curation_markers: Optional[Iterable[str]] = None,
         service_retries: Optional[int] = None,
@@ -154,6 +159,10 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             severity_overrides: Mapping of ErrorMode to severity, e.g.
                 ``{"binding_label_mismatch": "WARN"}`` to make label
                 disagreements advisory rather than the default hard failure
+            severity_overrides_by_prefix: Mapping of CURIE prefix to a
+                ``severity_overrides`` mapping that applies only to terms with
+                that prefix, e.g.
+                ``{"NCBITaxon": {"binding_label_mismatch": "ERROR"}}``
             check_not4curation: Flag a bound term whose ontology marks it as
                 not for annotation, e.g. with a ``Not4Curation`` synonym
                 (#70). Explicit value wins over ``oak_config.yaml``; None
@@ -178,6 +187,7 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             cache_strategy=cache_strategy,
             offline=offline,
             severity_overrides=severity_overrides,
+            severity_overrides_by_prefix=severity_overrides_by_prefix,
             check_not4curation=check_not4curation,
             not4curation_markers=not4curation_markers,
             service_retries=service_retries,
@@ -875,21 +885,22 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             return
 
         default_severity = Severity.ERROR if level == "REQUIRED" else Severity.WARN
-        severity = self.severity_for(
-            ErrorMode.BINDING_VALIDATION, default=default_severity
-        )
         extra_ctx = [f"obligation_level: {level}"] if level != "REQUIRED" else []
 
         if isinstance(field_value, (dict, list)):
-            yield ValidationResult(
+            yield TermValidationResult(
                 type="binding_validation",
-                severity=severity,
+                severity=self.severity_for(
+                    ErrorMode.BINDING_VALIDATION, default=default_severity
+                ),
                 message=(
                     f"Bound value at '{field_path}' must be a scalar to validate "
                     f"against enum '{enum_name}', got {type(field_value).__name__}"
                 ),
                 instance=instance,
                 instantiates=target_class,
+                slot=slot_name,
+                path=path,
                 context=[
                     f"path: {path}",
                     f"slot: {slot_name}",
@@ -900,6 +911,11 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             return
 
         field_str = field_value if isinstance(field_value, str) else str(field_value)
+        # field_str may be a plain permissible-value name rather than a CURIE;
+        # then it has no prefix and only the unscoped overrides apply.
+        severity = self.severity_for(
+            ErrorMode.BINDING_VALIDATION, default=default_severity, curie=field_str
+        )
         is_dynamic = self.is_dynamic_enum(enum_def)
 
         if is_dynamic:
@@ -913,7 +929,7 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                 in_enum = field_str in valid_values
                 if level == "DISCOURAGED":
                     if in_enum:
-                        yield ValidationResult(
+                        yield TermValidationResult(
                             type="binding_validation",
                             severity=severity,
                             message=(
@@ -922,6 +938,9 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                             ),
                             instance=instance,
                             instantiates=target_class,
+                            curie=field_str,
+                            slot=slot_name,
+                            path=path,
                             context=[
                                 f"path: {path}",
                                 f"slot: {slot_name}",
@@ -931,7 +950,7 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                             ],
                         )
                 elif not in_enum:
-                    yield ValidationResult(
+                    yield TermValidationResult(
                         type="binding_validation",
                         severity=severity,
                         message=(
@@ -940,6 +959,9 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                         ),
                         instance=instance,
                         instantiates=target_class,
+                        curie=field_str,
+                        slot=slot_name,
+                        path=path,
                         context=[
                             f"path: {path}",
                             f"slot: {slot_name}",
@@ -957,14 +979,19 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             # a complete cache we cannot confirm a value is outside a discouraged
             # closure either; see #51).
             if not in_enum and self._offline_dynamic_enum_unmaterialized(enum_def):
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="binding_validation",
-                    severity=self.severity_for(ErrorMode.BINDING_VALIDATION),
+                    severity=self.severity_for(
+                        ErrorMode.BINDING_VALIDATION, curie=field_str
+                    ),
                     message=self._offline_unmaterialized_enum_message(
                         field_str, enum_name
                     ),
                     instance=instance,
                     instantiates=target_class,
+                    curie=field_str,
+                    slot=slot_name,
+                    path=path,
                     context=[
                         f"path: {path}",
                         f"slot: {slot_name}",
@@ -977,7 +1004,7 @@ class BindingValidationPlugin(BaseOntologyPlugin):
 
             if level == "DISCOURAGED":
                 if in_enum:
-                    yield ValidationResult(
+                    yield TermValidationResult(
                         type="binding_validation",
                         severity=severity,
                         message=(
@@ -986,6 +1013,9 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                         ),
                         instance=instance,
                         instantiates=target_class,
+                        curie=field_str,
+                        slot=slot_name,
+                        path=path,
                         context=[
                             f"path: {path}",
                             f"slot: {slot_name}",
@@ -995,7 +1025,7 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                         ],
                     )
             elif not in_enum:
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="binding_validation",
                     severity=severity,
                     message=(
@@ -1004,6 +1034,9 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                     ),
                     instance=instance,
                     instantiates=target_class,
+                    curie=field_str,
+                    slot=slot_name,
+                    path=path,
                     context=[
                         f"path: {path}",
                         f"slot: {slot_name}",
@@ -1031,12 +1064,15 @@ class BindingValidationPlugin(BaseOntologyPlugin):
         in_enum = field_str in valid_values
         if level == "DISCOURAGED":
             if in_enum:
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="binding_validation",
                     severity=severity,
                     message=f"Value '{field_str}' is in discouraged enum '{enum_name}'",
                     instance=instance,
                     instantiates=target_class,
+                    curie=field_str,
+                    slot=slot_name,
+                    path=path,
                     context=[
                         f"path: {path}",
                         f"slot: {slot_name}",
@@ -1046,12 +1082,15 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                     ],
                 )
         elif not in_enum:
-            yield ValidationResult(
+            yield TermValidationResult(
                 type="binding_validation",
                 severity=severity,
                 message=f"Value '{field_str}' not in enum '{enum_name}'",
                 instance=instance,
                 instantiates=target_class,
+                curie=field_str,
+                slot=slot_name,
+                path=path,
                 context=[
                     f"path: {path}",
                     f"slot: {slot_name}",
@@ -1105,12 +1144,15 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             else:
                 message = f"Term '{field_value}' not found in ontology"
                 prefix_context = f"prefix: {prefix} (configured in oak_config)"
-            yield ValidationResult(
+            yield TermValidationResult(
                 type="term_not_found",
-                severity=self.severity_for(ErrorMode.TERM_NOT_FOUND),
+                severity=self.severity_for(ErrorMode.TERM_NOT_FOUND, curie=field_value),
                 message=message,
                 instance=instance,
                 instantiates=target_class,
+                curie=field_value,
+                slot=slot_name,
+                path=path,
                 context=[
                     f"path: {path}",
                     f"slot: {slot_name}",
@@ -1174,12 +1216,15 @@ class BindingValidationPlugin(BaseOntologyPlugin):
         markers = self.not4curation_markers_for(field_value)
         if not markers:
             return
-        yield ValidationResult(
+        yield TermValidationResult(
             type="binding_not4curation",
-            severity=self.severity_for(ErrorMode.BINDING_NOT4CURATION),
+            severity=self.severity_for(ErrorMode.BINDING_NOT4CURATION, curie=field_value),
             message=not4curation_message(field_value, markers),
             instance=instance,
             instantiates=target_class,
+            curie=field_value,
+            slot=slot_name,
+            path=path,
             context=[
                 f"path: {path}",
                 f"slot: {slot_name}",
@@ -1286,28 +1331,36 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                     label for label in provided_label if isinstance(label, str)
                 ]
                 if not provided_labels:
-                    yield ValidationResult(
+                    yield TermValidationResult(
                         type="binding_label_invalid",
-                        severity=self.severity_for(ErrorMode.BINDING_LABEL_INVALID),
+                        severity=self.severity_for(
+                            ErrorMode.BINDING_LABEL_INVALID, curie=field_value
+                        ),
                         message=(
                             f"Label field '{label_field}' for '{field_value}' must contain "
                             f"a string label, got '{provided_label}'"
                         ),
                         instance=instance,
                         instantiates=target_class,
+                        curie=field_value,
+                        slot=slot_name,
+                        path=path,
                         context=result_context,
                     )
                     continue
             else:
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="binding_label_invalid",
-                    severity=self.severity_for(ErrorMode.BINDING_LABEL_INVALID),
+                    severity=self.severity_for(ErrorMode.BINDING_LABEL_INVALID, curie=field_value),
                     message=(
                         f"Label field '{label_field}' for '{field_value}' must be a string "
                         f"or list of strings, got {type(provided_label).__name__}"
                     ),
                     instance=instance,
                     instantiates=target_class,
+                    curie=field_value,
+                    slot=slot_name,
+                    path=path,
                     context=result_context,
                 )
                 continue
@@ -1325,11 +1378,20 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                 self.normalize_string(label) == normalized_ontology
                 for label in provided_labels
             ):
-                yield ValidationResult(
+                yield TermValidationResult(
                     type="binding_label_mismatch",
-                    severity=self.severity_for(ErrorMode.BINDING_LABEL_MISMATCH),
+                    severity=self.severity_for(
+                        ErrorMode.BINDING_LABEL_MISMATCH, curie=field_value
+                    ),
                     message=f"Label mismatch for '{field_value}': expected '{ontology_label}', got '{provided_label}'",
                     instance=instance,
                     instantiates=target_class,
+                    curie=field_value,
+                    slot=slot_name,
+                    path=path,
+                    expected_label=ontology_label,
+                    found_label=(
+                        provided_label if isinstance(provided_label, str) else provided_labels
+                    ),
                     context=result_context,
                 )

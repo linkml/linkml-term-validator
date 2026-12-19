@@ -39,7 +39,7 @@ is the single place a project pins its cache behavior. `check_not4curation`
 and `not4curation_markers` do the reverse: an explicit constructor argument or
 CLI flag wins, and the file fills in only what was left unset, so a flag typed
 on the command line is never silently ignored. `severity_overrides`,
-`service_retries` and `service_retry_backoff` follow the same rule as the
+`severity_overrides_by_prefix`, `service_retries` and `service_retry_backoff` follow the same rule as the
 Not4Curation keys.
 
 `service_retries` and `service_retry_backoff` decide how long a lookup waits
@@ -55,7 +55,8 @@ response (HTTP 429) overrides the backoff when the service asks for longer.
 
 The file is checked before anything is validated. A `--config` path that does
 not exist, a file that is not valid YAML, or an invalid value for any of these
-keys (an unknown `cache_strategy` or `severity_overrides` key, a negative
+keys (an unknown `cache_strategy`, `severity_overrides` or
+`severity_overrides_by_prefix` key, a negative
 `service_retries`) stops the run with exit code 3 and a message naming the
 problem. Python callers get a `ConfigurationError`, a `ValueError` subclass.
 

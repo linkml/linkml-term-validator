@@ -284,6 +284,13 @@ make `validate-data` use the same rule — which is what lets a
 All results are printed under every threshold; `--fail-on` changes only the
 exit code.
 
+To act on findings in a script, read them as data rather than parsing the
+console: `validate-data --report-file report.json` writes each finding's
+severity, check, CURIE, labels and location as JSON (see
+[Report file](cli-reference.md#report-file)). A severity can also be set for
+one ontology only with
+[`severity_overrides_by_prefix`](plugin-reference.md#per-prefix-overrides).
+
 ### Strict Mode
 
 Use `--strict` to treat all warnings as errors:

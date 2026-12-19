@@ -302,6 +302,26 @@ Never write or delete in oaklib's pystow cache: it is shared with other tools;
 keeps its ERROR for such terms but uses `no_semsql_database_message()`, the
 same text as `EnumValidator`'s `--strict` error, never "not found".
 
+### Findings as Data
+
+Callers (CI gates) used to scrape the console for `ERROR:`/`WARN:` lines
+(ai4curation/ai-gene-review#8825). The data plugins now yield
+`TermValidationResult` (a subclass of LinkML's `ValidationResult` in
+`models.py`) carrying `curie`, `slot`, `path`, `expected_label` and
+`found_label`; set them at every new emission site. `validate-data
+--report-file` turns results into `report.Finding`s and writes a `RunReport`
+(`status`, `exit_code`, `message`, `findings`, `counts`) for every run that
+reaches the command, including outages and setup errors: the `_fail_*` helpers
+and `_exit_on_unusable_setup()` take the `_ReportSink`. An old report is
+deleted when the command starts and the new one is written atomically, so a
+crash never leaves a stale "passed"; unchecked Not4Curation terms go in
+`not4curation_unchecked`, never into a silent pass. Console output must not
+change with the flag. `--outage-exit-code` moves an outage off 2 (Click's
+usage-error code); 0, 1 and 3 are reserved. `severity_overrides_by_prefix`
+(constructor or `oak_config.yaml`) scopes overrides to one CURIE prefix and
+wins over `severity_overrides` for that prefix; pass `curie=` to
+`severity_for()` wherever the term is known.
+
 ### Exit Codes
 
 `0` passed; `1` the data or schema failed validation; `2` an ontology service

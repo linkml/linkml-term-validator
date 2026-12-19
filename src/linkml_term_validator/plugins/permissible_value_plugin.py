@@ -9,7 +9,11 @@ from linkml.validator.validation_context import ValidationContext  # type: ignor
 from linkml_runtime.linkml_model import PermissibleValue
 
 from linkml_term_validator.models import ErrorMode
-from linkml_term_validator.plugins.base import BaseOntologyPlugin, SeverityOverrides
+from linkml_term_validator.plugins.base import (
+    BaseOntologyPlugin,
+    PrefixSeverityOverrides,
+    SeverityOverrides,
+)
 from linkml_term_validator.utils import (
     no_semsql_database_message,
     not4curation_message,
@@ -41,6 +45,7 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
         strict_mode: bool = False,
         offline: bool = False,
         severity_overrides: Optional[SeverityOverrides] = None,
+        severity_overrides_by_prefix: Optional[PrefixSeverityOverrides] = None,
         check_not4curation: Optional[bool] = None,
         not4curation_markers: Optional[Iterable[str]] = None,
         service_retries: Optional[int] = None,
@@ -59,6 +64,10 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
             severity_overrides: Mapping of ErrorMode to severity, e.g.
                 ``{"permissible_value_label_mismatch": "ERROR"}``. Takes
                 precedence over ``strict_mode`` for the modes it names.
+            severity_overrides_by_prefix: Mapping of CURIE prefix to a
+                ``severity_overrides`` mapping that applies only to terms with
+                that prefix, e.g.
+                ``{"GO": {"permissible_value_label_mismatch": "ERROR"}}``
             check_not4curation: Flag a ``meaning`` whose ontology marks it as
                 not for annotation (#70). Explicit value wins over
                 ``oak_config.yaml``; None takes the config file's, else True
@@ -78,6 +87,7 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
             oak_config_path=oak_config_path,
             offline=offline,
             severity_overrides=severity_overrides,
+            severity_overrides_by_prefix=severity_overrides_by_prefix,
             check_not4curation=check_not4curation,
             not4curation_markers=not4curation_markers,
             service_retries=service_retries,
@@ -157,7 +167,7 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
                 message = f"Ontology term '{meaning}' not found"
             yield ValidationResult(
                 type="permissible_value_meaning",
-                severity=self.severity_for(ErrorMode.PERMISSIBLE_VALUE_MEANING),
+                severity=self.severity_for(ErrorMode.PERMISSIBLE_VALUE_MEANING, curie=meaning),
                 message=message,
                 instance={"enum": enum_name, "value": pv_name, "meaning": meaning},
                 instantiates=enum_name,
@@ -172,7 +182,7 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
         if self.is_obsolete(meaning):
             yield ValidationResult(
                 type="permissible_value_obsolete",
-                severity=self.severity_for(ErrorMode.PERMISSIBLE_VALUE_OBSOLETE),
+                severity=self.severity_for(ErrorMode.PERMISSIBLE_VALUE_OBSOLETE, curie=meaning),
                 message=obsolete_term_message(meaning),
                 instance={"enum": enum_name, "value": pv_name, "meaning": meaning},
                 instantiates=enum_name,
@@ -188,7 +198,7 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
         if markers:
             yield ValidationResult(
                 type="permissible_value_not4curation",
-                severity=self.severity_for(ErrorMode.PERMISSIBLE_VALUE_NOT4CURATION),
+                severity=self.severity_for(ErrorMode.PERMISSIBLE_VALUE_NOT4CURATION, curie=meaning),
                 message=not4curation_message(meaning, markers),
                 instance={
                     "enum": enum_name,
@@ -215,6 +225,7 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
                 severity = self.severity_for(
                     ErrorMode.PERMISSIBLE_VALUE_LABEL_MISMATCH,
                     Severity.ERROR if self.strict_mode else None,
+                    curie=meaning,
                 )
 
                 # Build expected vs actual message
