@@ -84,7 +84,8 @@ class DynamicEnumPlugin(BaseOntologyPlugin):
                 ``{"dynamic_enum_validation": "WARN"}``
             severity_overrides_by_prefix: Mapping of CURIE prefix to a
                 ``severity_overrides`` mapping that applies only to terms with
-                that prefix, e.g. ``{"NCBITaxon": {"binding_label_mismatch": "ERROR"}}``
+                that prefix, e.g.
+                ``{"NCBITaxon": {"dynamic_enum_validation": "WARN"}}``
             check_not4curation: Flag an enum member whose ontology marks it as
                 not for annotation (#70). Explicit value wins over
                 ``oak_config.yaml``; None takes the config file's, else True

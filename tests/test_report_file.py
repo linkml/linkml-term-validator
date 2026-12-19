@@ -122,6 +122,7 @@ def test_report_file_for_clean_run(runner, tmp_path, valid_data):
         "message": None,
         "findings": [],
         "counts": {},
+        "not4curation_unchecked": [],
     }
 
 
@@ -334,3 +335,215 @@ def test_severity_overrides_by_prefix_bad_config_exits_3(runner, tmp_path):
 
     assert result.exit_code == 3, result.output
     assert "severity_overrides_by_prefix" in result.output
+
+
+# =============================================================================
+# Report shape, stale reports, and partial runs
+# =============================================================================
+
+STATIC_SCHEMA = """\
+id: https://example.org/static-binding
+name: static-binding
+prefixes:
+  linkml: https://w3id.org/linkml/
+  rdfs: http://www.w3.org/2000/01/rdf-schema#
+default_prefix: static-binding
+default_range: string
+imports:
+  - linkml:types
+classes:
+  Annotation:
+    tree_root: true
+    attributes:
+      annotation_id:
+        identifier: true
+      process:
+        range: Term
+        inlined: true
+        bindings:
+          - binds_value_of: id
+            range: ProcessEnum
+  Term:
+    attributes:
+      id:
+      label:
+        implements:
+          - rdfs:label
+enums:
+  ProcessEnum:
+    permissible_values:
+      cell_cycle:
+        meaning: TEST:0000006
+      grandchild:
+        meaning: TEST:0000004
+"""
+
+FINDING_KEYS = {
+    "severity", "check", "message", "file", "instance_index", "path", "slot",
+    "curie", "expected_label", "found_label", "context",
+}
+
+
+class LabelOnlyAdapter:
+    """Answers labels from a dict and has no alias support; a CURIE in
+    ``down`` raises 503, as an unavailable ontology service does."""
+
+    labels = {"TEST:0000006": "cell_cycle", "TEST:0000004": "grandchild term"}
+
+    def __init__(self, down=()):
+        self.down = set(down)
+
+    def label(self, curie):
+        if curie in self.down:
+            response = requests.Response()
+            response.status_code = 503
+            raise requests.exceptions.HTTPError(
+                "503 Server Error: Service Unavailable", response=response
+            )
+        return self.labels.get(curie)
+
+
+@pytest.fixture
+def static_setup(tmp_path):
+    """A static-enum binding schema, an ols-style config, and two data files."""
+    schema = tmp_path / "schema.yaml"
+    schema.write_text(STATIC_SCHEMA)
+    config = tmp_path / "oak_config.yaml"
+    config.write_text(yaml.safe_dump({"ontology_adapters": {"TEST": "ols:test"}}))
+    first = tmp_path / "a_mismatch.yaml"
+    first.write_text("annotation_id: a\nprocess:\n  id: TEST:0000006\n  label: wrong\n")
+    second = tmp_path / "b_grandchild.yaml"
+    second.write_text("annotation_id: b\nprocess:\n  id: TEST:0000004\n  label: grandchild term\n")
+    return schema, config, first, second
+
+
+def run_static(runner, tmp_path, schema, config, data_paths, *extra_args):
+    return runner.invoke(
+        app,
+        [
+            "validate-data",
+            *[str(p) for p in data_paths],
+            "--schema", str(schema),
+            "--target-class", "Annotation",
+            "--config", str(config),
+            "--no-dynamic-enums",
+            "--no-cache",
+            "--cache-dir", str(tmp_path / "cache"),
+            *extra_args,
+        ],
+    )
+
+
+def test_finding_keys_are_stable(runner, tmp_path):
+    """The JSON shape is a public interface; pin the keys of a finding."""
+    report_path = tmp_path / "report.json"
+    run_validate_data(
+        runner, tmp_path, [MISMATCH_DATA], write_config(tmp_path),
+        "--report-file", str(report_path),
+    )
+
+    report = read_report(report_path)
+    assert set(report) == {
+        "status", "exit_code", "message", "findings", "counts", "not4curation_unchecked",
+    }
+    assert set(report["findings"][0]) == FINDING_KEYS
+
+
+def test_outage_keeps_findings_from_files_already_validated(
+    runner, tmp_path, monkeypatch, static_setup
+):
+    """Findings from files validated before an outage stay in the report."""
+    schema, config, first, second = static_setup
+    monkeypatch.setattr(
+        oak_utils, "get_adapter", lambda s: LabelOnlyAdapter(down={"TEST:0000004"})
+    )
+    report_path = tmp_path / "report.json"
+    result = run_static(
+        runner, tmp_path, schema, config, [first, second],
+        "--report-file", str(report_path), "--outage-exit-code", "4",
+    )
+
+    assert result.exit_code == 4, result.output
+    report = read_report(report_path)
+    assert report["status"] == "service_unavailable"
+    assert [(f["check"], f["file"]) for f in report["findings"]] == [
+        ("binding_label_mismatch", str(first))
+    ]
+
+
+def test_report_lists_terms_not_vetted_for_not4curation(
+    runner, tmp_path, monkeypatch, static_setup
+):
+    """A term whose synonyms could not be read is named, not folded into a pass."""
+    schema, config, _, second = static_setup
+    monkeypatch.setattr(oak_utils, "get_adapter", lambda s: LabelOnlyAdapter())
+    report_path = tmp_path / "report.json"
+    result = run_static(
+        runner, tmp_path, schema, config, [second], "--report-file", str(report_path)
+    )
+
+    assert result.exit_code == 0, result.output
+    report = read_report(report_path)
+    assert report["status"] == "passed"
+    assert report["not4curation_unchecked"] == ["TEST:0000004"]
+
+
+def test_stale_report_is_removed_when_the_run_crashes(runner, tmp_path, monkeypatch):
+    """A report from an earlier run never survives a run that did not finish."""
+    report_path = tmp_path / "report.json"
+    report_path.write_text('{"status": "passed"}')
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("unexpected bug")
+
+    monkeypatch.setattr("linkml.validator.Validator.validate_source", crash)
+    result = run_validate_data(
+        runner, tmp_path, [MISMATCH_DATA], write_config(tmp_path),
+        "--report-file", str(report_path),
+    )
+
+    assert isinstance(result.exception, RuntimeError)
+    assert not report_path.exists()
+    assert not report_path.with_name("report.json.partial").exists()
+
+
+def test_report_file_must_not_be_a_directory(runner, tmp_path):
+    """A directory as the report path is a setup error, not a crash at the end."""
+    result = run_validate_data(
+        runner, tmp_path, [MISMATCH_DATA], write_config(tmp_path),
+        "--report-file", str(tmp_path),
+    )
+
+    assert result.exit_code == 3, result.output
+    assert "--report-file is a directory" in result.output
+
+
+@pytest.mark.parametrize(
+    "by_prefix,expected_severity",
+    [
+        ({"TEST": {"term_not_found": "WARN"}}, "WARN"),
+        ({"OTHER": {"term_not_found": "WARN"}}, "ERROR"),
+    ],
+)
+def test_severity_overrides_by_prefix_for_term_not_found(
+    runner, tmp_path, monkeypatch, static_setup, by_prefix, expected_severity
+):
+    """Prefix overrides reach the term-existence check, not just label checks."""
+    schema, _, _, _ = static_setup
+    config = tmp_path / "oak_config.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "ontology_adapters": {"TEST": "ols:test"},
+                "severity_overrides_by_prefix": by_prefix,
+            }
+        )
+    )
+    missing = tmp_path / "missing_term.yaml"
+    missing.write_text("annotation_id: c\nprocess:\n  id: TEST:9999999\n")
+    monkeypatch.setattr(oak_utils, "get_adapter", lambda s: LabelOnlyAdapter())
+    report_path = tmp_path / "report.json"
+    run_static(runner, tmp_path, schema, config, [missing], "--report-file", str(report_path))
+
+    severities = {f["check"]: f["severity"] for f in read_report(report_path)["findings"]}
+    assert severities["term_not_found"] == expected_severity

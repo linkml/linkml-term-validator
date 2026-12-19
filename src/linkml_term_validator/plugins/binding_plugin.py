@@ -161,7 +161,8 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                 disagreements advisory rather than the default hard failure
             severity_overrides_by_prefix: Mapping of CURIE prefix to a
                 ``severity_overrides`` mapping that applies only to terms with
-                that prefix, e.g. ``{"NCBITaxon": {"binding_label_mismatch": "ERROR"}}``
+                that prefix, e.g.
+                ``{"NCBITaxon": {"binding_label_mismatch": "ERROR"}}``
             check_not4curation: Flag a bound term whose ontology marks it as
                 not for annotation, e.g. with a ``Not4Curation`` synonym
                 (#70). Explicit value wins over ``oak_config.yaml``; None
@@ -910,6 +911,8 @@ class BindingValidationPlugin(BaseOntologyPlugin):
             return
 
         field_str = field_value if isinstance(field_value, str) else str(field_value)
+        # field_str may be a plain permissible-value name rather than a CURIE;
+        # then it has no prefix and only the unscoped overrides apply.
         severity = self.severity_for(
             ErrorMode.BINDING_VALIDATION, default=default_severity, curie=field_str
         )
@@ -1330,7 +1333,9 @@ class BindingValidationPlugin(BaseOntologyPlugin):
                 if not provided_labels:
                     yield TermValidationResult(
                         type="binding_label_invalid",
-                        severity=self.severity_for(ErrorMode.BINDING_LABEL_INVALID, curie=field_value),
+                        severity=self.severity_for(
+                            ErrorMode.BINDING_LABEL_INVALID, curie=field_value
+                        ),
                         message=(
                             f"Label field '{label_field}' for '{field_value}' must contain "
                             f"a string label, got '{provided_label}'"

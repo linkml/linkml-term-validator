@@ -151,12 +151,17 @@ class _ReportSink:
     def __init__(self, path: Optional[Path] = None):
         self.path = path
         self.findings: list[Finding] = []
+        self.not4curation_unchecked: set[str] = set()
 
     def close(self, status: RunStatus, exit_code: int, message: Optional[str] = None) -> None:
         """Write the report, if a path was given."""
         if self.path is not None:
             RunReport(
-                status=status, exit_code=exit_code, message=message, findings=self.findings
+                status=status,
+                exit_code=exit_code,
+                message=redact_secrets(message) if message is not None else None,
+                findings=self.findings,
+                not4curation_unchecked=sorted(self.not4curation_unchecked),
             ).write(self.path)
 
 
@@ -184,7 +189,7 @@ def _fail_service_unavailable(
         err=True,
     )
     if sink is not None:
-        sink.close(RunStatus.SERVICE_UNAVAILABLE, exit_code, redact_secrets(str(exc)))
+        sink.close(RunStatus.SERVICE_UNAVAILABLE, exit_code, str(exc))
     return typer.Exit(code=exit_code)
 
 
@@ -204,7 +209,7 @@ def _fail_adapter_unavailable(
         err=True,
     )
     if sink is not None:
-        sink.close(RunStatus.SETUP_ERROR, EXIT_SETUP_ERROR, redact_secrets(str(exc)))
+        sink.close(RunStatus.SETUP_ERROR, EXIT_SETUP_ERROR, str(exc))
     return typer.Exit(code=EXIT_SETUP_ERROR)
 
 
@@ -654,8 +659,14 @@ def validate_data(
         linkml-term-validator validate-data data.yaml -s schema.yaml --fail-on error \
           --report-file report.json --outage-exit-code 4
     """
-    if report_file is not None and not report_file.parent.is_dir():
-        raise _fail_setup_error(f"--report-file directory not found: {report_file.parent}")
+    if report_file is not None:
+        if not report_file.parent.is_dir():
+            raise _fail_setup_error(f"--report-file directory not found: {report_file.parent}")
+        if report_file.is_dir():
+            raise _fail_setup_error(f"--report-file is a directory: {report_file}")
+        # A report left by an earlier run must not pass for this run's outcome
+        # if this one never gets to write (a crash, a kill).
+        report_file.unlink(missing_ok=True)
     sink = _ReportSink(report_file)
 
     if outage_exit_code in _RESERVED_EXIT_CODES:
@@ -805,6 +816,7 @@ def validate_data(
     for plugin in plugins:
         unchecked |= plugin.get_not4curation_unchecked()
     _echo_not4curation_unchecked(unchecked, offline)
+    sink.not4curation_unchecked = unchecked
 
     if failed_files:
         sink.close(RunStatus.FAILED, 1)

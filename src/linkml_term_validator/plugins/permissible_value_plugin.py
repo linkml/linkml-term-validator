@@ -66,7 +66,8 @@ class PermissibleValueMeaningPlugin(BaseOntologyPlugin):
                 precedence over ``strict_mode`` for the modes it names.
             severity_overrides_by_prefix: Mapping of CURIE prefix to a
                 ``severity_overrides`` mapping that applies only to terms with
-                that prefix, e.g. ``{"NCBITaxon": {"binding_label_mismatch": "ERROR"}}``
+                that prefix, e.g.
+                ``{"GO": {"permissible_value_label_mismatch": "ERROR"}}``
             check_not4curation: Flag a ``meaning`` whose ontology marks it as
                 not for annotation (#70). Explicit value wins over
                 ``oak_config.yaml``; None takes the config file's, else True

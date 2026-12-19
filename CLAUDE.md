@@ -312,7 +312,10 @@ Callers (CI gates) used to scrape the console for `ERROR:`/`WARN:` lines
 --report-file` turns results into `report.Finding`s and writes a `RunReport`
 (`status`, `exit_code`, `message`, `findings`, `counts`) for every run that
 reaches the command, including outages and setup errors: the `_fail_*` helpers
-and `_exit_on_unusable_setup()` take the `_ReportSink`. Console output must not
+and `_exit_on_unusable_setup()` take the `_ReportSink`. An old report is
+deleted when the command starts and the new one is written atomically, so a
+crash never leaves a stale "passed"; unchecked Not4Curation terms go in
+`not4curation_unchecked`, never into a silent pass. Console output must not
 change with the flag. `--outage-exit-code` moves an outage off 2 (Click's
 usage-error code); 0, 1 and 3 are reserved. `severity_overrides_by_prefix`
 (constructor or `oak_config.yaml`) scopes overrides to one CURIE prefix and

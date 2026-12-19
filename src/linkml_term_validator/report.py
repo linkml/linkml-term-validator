@@ -24,6 +24,7 @@ Examples:
     {'WARN': 1}
 """
 
+import os
 from enum import Enum
 from pathlib import Path
 from typing import Optional, Union
@@ -126,6 +127,13 @@ class RunReport(BaseModel):
         None, description="Why the run could not validate, for the non-validation statuses"
     )
     findings: list[Finding] = Field(default_factory=list)
+    not4curation_unchecked: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Terms not vetted for a Not4Curation marker because their synonyms "
+            "could not be read. Not a finding, but not a pass for them either"
+        ),
+    )
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -142,9 +150,14 @@ class RunReport(BaseModel):
         return counts
 
     def write(self, path: Path) -> None:
-        """Write the report as JSON.
+        """Write the report as JSON, atomically.
+
+        The report is written next to ``path`` and then moved into place, so a
+        reader never sees a half-written file.
 
         Args:
             path: File to write; its directory must exist
         """
-        path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        partial = path.with_name(path.name + ".partial")
+        partial.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        os.replace(partial, path)

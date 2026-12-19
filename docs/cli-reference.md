@@ -134,12 +134,19 @@ findings, and how the run ended, as JSON.
 | `findings[].expected_label`, `found_label` | The ontology's label and the data's label, for `binding_label_mismatch` (`found_label` is a list when the data gives several) |
 | `findings[].file`, `instance_index` | The data file and the instance within it |
 | `counts` | Number of findings at each severity |
+| `not4curation_unchecked` | Terms that could not be vetted for a [Not4Curation](plugin-reference.md#not4curation-check) marker because their synonyms could not be read (e.g. offline). Not findings, but not checked either |
+
+Dynamic-enum findings (`dynamic_enum_validation`, `dynamic_enum_not4curation`)
+are about a slot of the instance itself, so they have `slot` but no `path`.
 
 The report is written for every run that gets as far as the command itself,
-including an ontology-service outage and a setup error. A usage error (an
-unknown option, a missing argument) is rejected by Click before the command
-starts and writes no report, so delete a stale report before the run if you
-read it afterwards.
+including an ontology-service outage and a setup error. A report left at the
+same path by an earlier run is deleted as soon as the command starts, and the
+new one is moved into place only when complete, so a missing report means the
+run did not finish: it crashed or was killed. A usage error (an unknown option,
+a missing argument) is rejected by Click before the command starts, so it
+neither writes a report nor deletes an old one; remove the file before the run,
+as below, if you read it afterwards.
 
 Together with `--fail-on error` (only `ERROR` exits non-zero) and
 `--outage-exit-code`, a CI gate can rely on exit codes alone, and on the report
@@ -153,7 +160,7 @@ case $? in
   0) echo "passed (warnings, if any, are in report.json)" ;;
   1) echo "errors"; exit 1 ;;
   4) echo "ontology service unavailable: skipped" ;;
-  *) echo "usage or setup error"; exit 1 ;;
+  *) echo "usage or setup error, or a crash"; exit 1 ;;
 esac
 ```
 
