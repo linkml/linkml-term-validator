@@ -167,7 +167,7 @@ This avoids network calls and database downloads during unit testing.
 
 - The `.github/copilot-instructions.md` is a symlink to this file (created by `just goosehints`)
 - The `.goosehints` file is also a symlink to this file
-- Python version requirement: >=3.10,<4.0
+- Python version requirement: >=3.11
 
 ## Key Implementation Details
 
