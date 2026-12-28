@@ -1096,6 +1096,7 @@ class BaseOntologyPlugin(ValidationPlugin):
             or enum_def.matches
             or enum_def.concepts
             or enum_def.include
+            or enum_def.minus
             or enum_def.inherits
         )
 
